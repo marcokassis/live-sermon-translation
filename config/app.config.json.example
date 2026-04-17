@@ -6,12 +6,15 @@
   "session": {
     "source_language": "ar",
     "target_language": "en",
+    "session_mode": "translate",
     "mode": "fast",
     "microphone": "default",
     "microphone_device_id": "",
+    "pause_threshold_seconds": 7.0,
     "chunk_seconds": {
       "fast": 3.0,
-      "standard": 5.0
+      "standard": 5.0,
+      "egyptian": 6.0
     }
   },
   "whisper": {
@@ -23,7 +26,8 @@
     "flash_attn": true,
     "models": {
       "fast": "third_party/whisper.cpp/models/ggml-base.bin",
-      "standard": "third_party/whisper.cpp/models/ggml-small.bin"
+      "standard": "third_party/whisper.cpp/models/ggml-small.bin",
+      "egyptian": "third_party/whisper.cpp/models/ggml-medium-egy.bin"
     },
     "prompts": {
       "ar": "هذه عظة كنسية مسيحية باللهجة المصرية. المصطلحات المحتملة: والدة الإله، ضابط الكل، القداس، الإنجيل، التناول، القديس، الثالوث، التجسد.",
@@ -59,5 +63,13 @@
   "glossary_paths": [
     "config/glossary.ar-en.json",
     "config/glossary.en-ar.json"
-  ]
+  ],
+  "recording": {
+    "enabled": false,
+    "output_dir": "sessions",
+    "save_transcript": true,
+    "save_translation": true,
+    "save_segments_jsonl": true,
+    "filename_prefix": ""
+  }
 }

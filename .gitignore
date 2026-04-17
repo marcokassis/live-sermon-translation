@@ -24,9 +24,12 @@ cmake_install.cmake
 
 # Downloaded / generated third-party dependency trees
 third_party/whisper.cpp/
+third_party/hf-models/
+third_party/openai-whisper/
 
 # Runtime logs and temporary files
 runtime/*.log
+sessions/
 *.tmp
 *.wav
 *.aiff

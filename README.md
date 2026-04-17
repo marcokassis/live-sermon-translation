@@ -64,8 +64,40 @@ Then open:
 
 - `fast`: uses `ggml-base.bin` with 3-second chunks
 - `standard`: uses `ggml-small.bin` with 5-second chunks
+- `egyptian`: uses an optional Egyptian Arabic fine-tuned Whisper model with 6-second chunks
 
 Edit `config/app.config.json` if you want different model paths, ports, or chunk timings.
+
+## Egyptian Arabic ASR Model
+
+The `egyptian` mode expects:
+
+```text
+third_party/whisper.cpp/models/ggml-medium-egy.bin
+```
+
+To attempt setup:
+
+```bash
+./scripts/setup-egyptian-whisper.sh
+```
+
+This downloads a Whisper-compatible Egyptian Arabic Hugging Face model and converts it for `whisper.cpp`. It requires `git-lfs`. If the conversion fails on a machine, `fast` and `standard` still work.
+
+## Transcription Mode
+
+Use `Session mode → Transcribe only` in the operator page to skip translation. In this mode, the projection page shows the source-language transcript. This is useful for diagnosing whether a problem is ASR or translation, and for saving sermon transcripts.
+
+## Saving Sessions
+
+Enable `Save session output` in the operator page to write files under `sessions/` by default. Saved session folders may include:
+
+- `transcript.txt`
+- `translation.txt`
+- `session.md`
+- `segments.jsonl`
+
+The `sessions/` folder is ignored by Git.
 
 ## Glossary format
 

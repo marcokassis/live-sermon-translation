@@ -23,6 +23,8 @@ cmake --build third_party/whisper.cpp/build --target whisper-server
 bash third_party/whisper.cpp/models/download-ggml-model.sh base
 bash third_party/whisper.cpp/models/download-ggml-model.sh small
 
+echo "Optional: run scripts/setup-egyptian-whisper.sh to add the Egyptian Arabic Whisper model profile."
+
 OMP_NUM_THREADS=1 .venv311/bin/python - <<'PY'
 import argostranslate.package
 

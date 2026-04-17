@@ -10,6 +10,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -29,10 +30,12 @@ DEFAULT_CONFIG = {
     "session": {
         "source_language": "ar",
         "target_language": "en",
+        "session_mode": "translate",
         "mode": "fast",
         "microphone": "default",
         "microphone_device_id": "",
-        "chunk_seconds": {"fast": 3.0, "standard": 5.0},
+        "pause_threshold_seconds": 7.0,
+        "chunk_seconds": {"fast": 3.0, "standard": 5.0, "egyptian": 6.0},
     },
     "whisper": {
         "binary_path": "third_party/whisper.cpp/build/bin/whisper-server",
@@ -44,6 +47,7 @@ DEFAULT_CONFIG = {
         "models": {
             "fast": "third_party/whisper.cpp/models/ggml-base.bin",
             "standard": "third_party/whisper.cpp/models/ggml-small.bin",
+            "egyptian": "third_party/whisper.cpp/models/ggml-medium-egy.bin",
         },
         "prompts": {
             "ar": "هذه عظة كنسية مسيحية باللهجة المصرية. المصطلحات المحتملة: والدة الإله، ضابط الكل، القداس، الإنجيل، التناول، القديس، الثالوث، التجسد.",
@@ -80,6 +84,14 @@ DEFAULT_CONFIG = {
         "config/glossary.ar-en.json",
         "config/glossary.en-ar.json",
     ],
+    "recording": {
+        "enabled": False,
+        "output_dir": "sessions",
+        "save_transcript": True,
+        "save_translation": True,
+        "save_segments_jsonl": True,
+        "filename_prefix": "",
+    },
 }
 
 
@@ -102,6 +114,15 @@ def load_json(path: Path, fallback: dict[str, Any]) -> dict[str, Any]:
 def save_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def utc_iso() -> str:
+    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+
+
+def safe_name(value: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_.-]+", "-", value.strip())
+    return cleaned.strip("-") or "session"
 
 
 @dataclass(order=True)
@@ -368,8 +389,14 @@ class AppState:
         self.running = False
         self.latest_transcript = ""
         self.latest_translation = ""
-        self.projection_lines: list[str] = []
+        self.latest_output = ""
+        self.paragraphs: list[dict[str, Any]] = []
+        self.segments: list[dict[str, Any]] = []
         self.last_processed_text = ""
+        self.last_segment_time = 0.0
+        self.next_paragraph_id = 1
+        self.next_segment_id = 1
+        self.recording_path: Path | None = None
 
     def persist(self) -> None:
         save_json(self.config_path, self.config)
@@ -377,10 +404,20 @@ class AppState:
     def update_settings(self, payload: dict[str, Any]) -> None:
         with self.lock:
             session = self.config["session"]
-            for key in ("source_language", "target_language", "mode", "microphone", "microphone_device_id"):
+            for key in ("source_language", "target_language", "session_mode", "mode", "microphone", "microphone_device_id"):
                 value = payload.get(key)
                 if isinstance(value, str):
                     session[key] = value
+            if isinstance(payload.get("pause_threshold_seconds"), (int, float)):
+                session["pause_threshold_seconds"] = float(payload["pause_threshold_seconds"])
+            if isinstance(payload.get("recording"), dict):
+                recording = self.config.setdefault("recording", {})
+                for key in ("enabled", "save_transcript", "save_translation", "save_segments_jsonl"):
+                    if isinstance(payload["recording"].get(key), bool):
+                        recording[key] = payload["recording"][key]
+                for key in ("output_dir", "filename_prefix"):
+                    if isinstance(payload["recording"].get(key), str):
+                        recording[key] = payload["recording"][key]
             self.persist()
 
     def start(self) -> None:
@@ -389,6 +426,7 @@ class AppState:
         self.whisper.ensure_started(mode)
         with self.lock:
             self.running = True
+            self._ensure_recording_started()
 
     def stop(self) -> None:
         with self.lock:
@@ -398,43 +436,175 @@ class AppState:
     def process_transcript(self, transcript: str) -> dict[str, str]:
         cleaned = " ".join(transcript.split()).strip()
         if not cleaned:
-            return {"transcript": "", "translation": ""}
+            return {"transcript": "", "translation": "", "output": ""}
 
         with self.lock:
             if cleaned == self.last_processed_text:
-                return {"transcript": self.latest_transcript, "translation": self.latest_translation}
+                return {"transcript": self.latest_transcript, "translation": self.latest_translation, "output": self.latest_output}
             source_language = self.config["session"]["source_language"]
             target_language = self.config["session"]["target_language"]
+            session_mode = self.config["session"].get("session_mode", "translate")
 
-        translation = self.translator.translate(cleaned, source_language, target_language)
+        translation = "" if session_mode == "transcribe" else self.translator.translate(cleaned, source_language, target_language)
+        output = cleaned if session_mode == "transcribe" else translation
         with self.lock:
             self.last_processed_text = cleaned
             self.latest_transcript = cleaned
             self.latest_translation = translation
-            self.projection_lines.append(translation)
-            self.projection_lines = self.projection_lines[-6:]
-        return {"transcript": cleaned, "translation": translation}
+            self.latest_output = output
+            segment = self._append_segment(cleaned, translation, output)
+            self._write_recording()
+        return {"transcript": cleaned, "translation": translation, "output": output, "segment": segment}
+
+    def reset_session(self) -> None:
+        with self.lock:
+            self.latest_transcript = ""
+            self.latest_translation = ""
+            self.latest_output = ""
+            self.paragraphs = []
+            self.segments = []
+            self.last_processed_text = ""
+            self.last_segment_time = 0.0
+            self.next_paragraph_id = 1
+            self.next_segment_id = 1
+            self.recording_path = None
+
+    def _append_segment(self, transcript: str, translation: str, output: str) -> dict[str, Any]:
+        now = time.time()
+        pause_threshold = float(self.config["session"].get("pause_threshold_seconds", 7.0))
+        needs_new_paragraph = not self.paragraphs or (self.last_segment_time and now - self.last_segment_time >= pause_threshold)
+        if needs_new_paragraph:
+            paragraph = {
+                "id": self.next_paragraph_id,
+                "created_at": utc_iso(),
+                "updated_at": utc_iso(),
+                "transcript_text": "",
+                "translation_text": "",
+                "output_text": "",
+                "is_current": True,
+            }
+            self.next_paragraph_id += 1
+            for existing in self.paragraphs:
+                existing["is_current"] = False
+            self.paragraphs.append(paragraph)
+        paragraph = self.paragraphs[-1]
+        paragraph["transcript_text"] = join_sentence(paragraph["transcript_text"], transcript)
+        paragraph["translation_text"] = join_sentence(paragraph["translation_text"], translation)
+        paragraph["output_text"] = join_sentence(paragraph["output_text"], output)
+        paragraph["updated_at"] = utc_iso()
+        paragraph["is_current"] = True
+
+        segment = {
+            "id": self.next_segment_id,
+            "paragraph_id": paragraph["id"],
+            "created_at": utc_iso(),
+            "transcript": transcript,
+            "translation": translation,
+            "output": output,
+        }
+        self.next_segment_id += 1
+        self.segments.append(segment)
+        self.segments = self.segments[-200:]
+        self.last_segment_time = now
+        return segment
+
+    def _ensure_recording_started(self) -> None:
+        recording = self.config.get("recording", {})
+        if not recording.get("enabled") or self.recording_path is not None:
+            return
+        prefix = safe_name(recording.get("filename_prefix", ""))
+        timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        folder_name = f"{prefix}-{timestamp}" if prefix != "session" else timestamp
+        output_dir = ROOT / recording.get("output_dir", "sessions")
+        self.recording_path = output_dir / folder_name
+        self.recording_path.mkdir(parents=True, exist_ok=True)
+
+    def _write_recording(self) -> None:
+        recording = self.config.get("recording", {})
+        if not recording.get("enabled"):
+            return
+        self._ensure_recording_started()
+        if self.recording_path is None:
+            return
+        if recording.get("save_transcript", True):
+            (self.recording_path / "transcript.txt").write_text(
+                "\n\n".join(p["transcript_text"] for p in self.paragraphs if p["transcript_text"]).strip() + "\n",
+                encoding="utf-8",
+            )
+        if recording.get("save_translation", True) and any(p["translation_text"] for p in self.paragraphs):
+            (self.recording_path / "translation.txt").write_text(
+                "\n\n".join(p["translation_text"] for p in self.paragraphs if p["translation_text"]).strip() + "\n",
+                encoding="utf-8",
+            )
+        (self.recording_path / "session.md").write_text(self._session_markdown(), encoding="utf-8")
+        if recording.get("save_segments_jsonl", True):
+            (self.recording_path / "segments.jsonl").write_text(
+                "".join(json.dumps(segment, ensure_ascii=False) + "\n" for segment in self.segments),
+                encoding="utf-8",
+            )
+
+    def _session_markdown(self) -> str:
+        session = self.config["session"]
+        lines = [
+            "# Sermon Session",
+            "",
+            f"- Mode: {session.get('session_mode', 'translate')}",
+            f"- Source: {session.get('source_language')}",
+            f"- Target: {session.get('target_language')}",
+            "",
+        ]
+        for paragraph in self.paragraphs:
+            if paragraph["transcript_text"]:
+                lines.extend(["## Transcript", "", paragraph["transcript_text"], ""])
+            if paragraph["translation_text"]:
+                lines.extend(["## Translation", "", paragraph["translation_text"], ""])
+        return "\n".join(lines).strip() + "\n"
 
     def status(self) -> dict[str, Any]:
         with self.lock:
             session = self.config["session"]
             whisper = self.config["whisper"]
             chunk_seconds = session.get("chunk_seconds", {}).get(session["mode"], 4.0)
+            recording = self.config.get("recording", {})
             return {
                 "running": self.running,
                 "source_language": session["source_language"],
                 "target_language": session["target_language"],
+                "session_mode": session.get("session_mode", "translate"),
                 "mode": session["mode"],
                 "microphone": session.get("microphone", "default"),
                 "microphone_device_id": session.get("microphone_device_id", ""),
+                "pause_threshold_seconds": float(session.get("pause_threshold_seconds", 7.0)),
                 "chunk_seconds": chunk_seconds,
                 "latest_transcript": self.latest_transcript,
                 "latest_translation": self.latest_translation,
-                "projection_lines": list(self.projection_lines),
+                "latest_output": self.latest_output,
+                "paragraphs": list(self.paragraphs),
+                "segments": list(self.segments[-30:]),
+                "projection_lines": [p["output_text"] for p in self.paragraphs if p["output_text"]],
                 "transcription_backend": "whisper.cpp",
                 "translation_backend": self.config["translation"]["backend"],
                 "whisper_url": f"http://{whisper['host']}:{whisper['port']}",
+                "recording": {
+                    "enabled": bool(recording.get("enabled", False)),
+                    "output_dir": recording.get("output_dir", "sessions"),
+                    "save_transcript": bool(recording.get("save_transcript", True)),
+                    "save_translation": bool(recording.get("save_translation", True)),
+                    "save_segments_jsonl": bool(recording.get("save_segments_jsonl", True)),
+                    "filename_prefix": recording.get("filename_prefix", ""),
+                    "current_path": str(self.recording_path) if self.recording_path else "",
+                },
             }
+
+
+def join_sentence(existing: str, addition: str) -> str:
+    addition = addition.strip()
+    if not addition:
+        return existing
+    if not existing:
+        return addition
+    separator = "" if existing.endswith((" ", "\n")) else " "
+    return existing + separator + addition
 
 
 STATE = AppState(CONFIG_PATH)
@@ -475,6 +645,10 @@ class AppHandler(BaseHTTPRequestHandler):
             if self.path == "/api/demo/phrase":
                 payload = self._json_body()
                 self._send_json(STATE.process_transcript(payload.get("text", "")))
+                return
+            if self.path == "/api/session/reset":
+                STATE.reset_session()
+                self._send_json({"ok": True, "status": STATE.status()})
                 return
             if self.path == "/api/transcribe":
                 STATE.start()

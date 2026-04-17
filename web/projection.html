@@ -9,15 +9,14 @@
       color-scheme: dark;
       --bg: #120e0a;
       --ink: #fff7eb;
-      --muted: rgba(255, 247, 235, 0.72);
+      --muted: rgba(255, 247, 235, 0.66);
       --accent: #f1c281;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      min-height: 100vh;
-      display: grid;
-      place-items: center;
+      height: 100vh;
+      overflow: hidden;
       font-family: Georgia, "Times New Roman", serif;
       color: var(--ink);
       background:
@@ -25,46 +24,138 @@
         linear-gradient(180deg, #1a130d 0%, var(--bg) 100%);
     }
     main {
+      height: 100vh;
       width: min(1180px, 92vw);
+      margin: 0 auto;
       display: grid;
-      gap: 20px;
-      text-align: center;
+      grid-template-rows: auto 1fr auto;
+      gap: 18px;
+      padding: 42px 0 34px;
     }
     .label {
       color: var(--muted);
       letter-spacing: 0.24em;
       text-transform: uppercase;
       font-size: 0.84rem;
+      text-align: center;
     }
-    .line {
-      font-size: clamp(2.2rem, 5.4vw, 5.1rem);
-      font-weight: 700;
-      line-height: 1.18;
-      text-wrap: balance;
+    .reader {
+      overflow-y: auto;
+      scroll-behavior: smooth;
+      padding: 8vh 0 14vh;
+      -webkit-mask-image: linear-gradient(transparent 0%, black 13%, black 86%, transparent 100%);
+      mask-image: linear-gradient(transparent 0%, black 13%, black 86%, transparent 100%);
     }
-    .history {
-      display: grid;
-      gap: 10px;
+    .paragraph {
+      font-size: clamp(2rem, 4.5vw, 4.35rem);
+      line-height: 1.22;
+      text-wrap: pretty;
+      margin: 0 0 1.15em;
+      transition: opacity 1.8s ease, transform 1.8s ease, filter 1.8s ease;
+    }
+    .paragraph.old {
+      opacity: 0.36;
+      transform: translateY(-0.25em);
+      filter: blur(0.2px);
+      font-size: clamp(1.25rem, 2.7vw, 2.45rem);
       color: var(--muted);
-      font-size: clamp(1rem, 2.1vw, 1.55rem);
+    }
+    .paragraph.current {
+      opacity: 1;
+    }
+    .footer {
+      color: var(--muted);
+      text-align: center;
+      font-size: 0.95rem;
+    }
+    .return-live {
+      display: none;
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      border: 1px solid rgba(255, 247, 235, 0.24);
+      background: rgba(18, 14, 10, 0.82);
+      color: var(--ink);
+      border-radius: 999px;
+      padding: 10px 14px;
+      font: inherit;
+      cursor: pointer;
+    }
+    .return-live.visible {
+      display: block;
     }
   </style>
 </head>
 <body>
   <main>
-    <div class="label">Live Translation</div>
-    <div class="line" id="current-line">Waiting for the sermon to begin…</div>
-    <div class="history" id="history"></div>
+    <div class="label" id="label">Live Translation</div>
+    <section class="reader" id="reader">
+      <p class="paragraph current">Waiting for the sermon to begin…</p>
+    </section>
+    <div class="footer" id="footer">Scroll up to review earlier paragraphs.</div>
   </main>
+  <button class="return-live" id="return-live">Return live</button>
 
   <script>
+    const reader = document.getElementById('reader');
+    const label = document.getElementById('label');
+    const footer = document.getElementById('footer');
+    const returnLive = document.getElementById('return-live');
+    let followLive = true;
+    let lastParagraphSignature = '';
+
+    function escapeHtml(value) {
+      return String(value)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#039;');
+    }
+
+    function render(status) {
+      const paragraphs = status.paragraphs || [];
+      label.textContent = status.session_mode === 'transcribe' ? 'Live Transcription' : 'Live Translation';
+      footer.textContent = followLive ? 'Live follow is on. Scroll up to review earlier paragraphs.' : 'Reviewing earlier text.';
+      if (!paragraphs.length) {
+        reader.innerHTML = '<p class="paragraph current">Waiting for the sermon to begin…</p>';
+        return;
+      }
+      const signature = paragraphs.map((p) => `${p.id}:${p.output_text}`).join('|');
+      if (signature !== lastParagraphSignature) {
+        reader.innerHTML = paragraphs.map((paragraph, index) => {
+          const isCurrent = index === paragraphs.length - 1;
+          const cls = isCurrent ? 'paragraph current' : 'paragraph old';
+          return `<p class="${cls}" data-id="${paragraph.id}">${escapeHtml(paragraph.output_text || '')}</p>`;
+        }).join('');
+        lastParagraphSignature = signature;
+      }
+      if (followLive) {
+        reader.scrollTop = reader.scrollHeight;
+      }
+    }
+
     async function refresh() {
       const response = await fetch('/api/status');
-      const status = await response.json();
-      const lines = status.projection_lines || [];
-      document.getElementById('current-line').textContent = lines.length ? lines[lines.length - 1] : 'Waiting for the sermon to begin…';
-      document.getElementById('history').innerHTML = lines.slice(0, -1).reverse().map((line) => `<div>${line}</div>`).join('');
+      render(await response.json());
     }
+
+    reader.addEventListener('wheel', () => {
+      followLive = false;
+      returnLive.classList.add('visible');
+    }, { passive: true });
+    reader.addEventListener('scroll', () => {
+      const nearBottom = reader.scrollHeight - reader.scrollTop - reader.clientHeight < 40;
+      if (nearBottom) {
+        followLive = true;
+        returnLive.classList.remove('visible');
+      }
+    });
+    returnLive.addEventListener('click', () => {
+      followLive = true;
+      returnLive.classList.remove('visible');
+      reader.scrollTop = reader.scrollHeight;
+    });
 
     refresh();
     setInterval(refresh, 1200);

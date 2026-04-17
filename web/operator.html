@@ -120,12 +120,41 @@
     }
     .caption-box {
       min-height: 110px;
+      max-height: 260px;
+      overflow: auto;
       border-radius: 16px;
       border: 1px dashed var(--line);
       background: #fcf7ef;
       padding: 14px;
       white-space: pre-wrap;
       line-height: 1.5;
+    }
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--muted);
+      margin-bottom: 12px;
+    }
+    .check-row input {
+      width: auto;
+    }
+    .session-log {
+      display: grid;
+      gap: 14px;
+      max-height: 360px;
+      overflow: auto;
+    }
+    .session-paragraph {
+      padding: 14px;
+      border-radius: 16px;
+      border: 1px solid var(--line);
+      background: #fffaf2;
+    }
+    .session-paragraph strong {
+      display: block;
+      margin-bottom: 6px;
+      color: var(--accent);
     }
     .hint {
       color: var(--muted);
@@ -173,11 +202,21 @@
             <option value="ar">Arabic</option>
           </select>
         </label>
+        <label>Session mode
+          <select id="session-mode">
+            <option value="translate">Translate</option>
+            <option value="transcribe">Transcribe only</option>
+          </select>
+        </label>
         <label>Mode
           <select id="mode">
             <option value="fast">Fast</option>
             <option value="standard">Standard</option>
+            <option value="egyptian">Egyptian Arabic</option>
           </select>
+        </label>
+        <label>New paragraph after pause
+          <input id="pause-threshold" type="number" min="2" max="30" step="0.5" />
         </label>
         <label>Microphone
           <select id="microphone-device"></select>
@@ -186,6 +225,7 @@
           <button id="save-button">Save Settings</button>
           <button id="start-button">Start Session</button>
           <button id="stop-button" class="secondary">Stop Session</button>
+          <button id="reset-button" class="secondary">Reset Text</button>
         </div>
         <p class="hint"><span id="live-dot" class="live-dot"></span><span id="live-label">Idle</span></p>
       </article>
@@ -197,6 +237,21 @@
           <button id="projection-button" class="secondary">Open Projection View</button>
         </div>
         <p><a href="/projection" target="_blank" rel="noreferrer">/projection</a></p>
+      </article>
+
+      <article class="panel">
+        <h2>Recording</h2>
+        <label class="check-row"><input id="recording-enabled" type="checkbox" /> Save session output</label>
+        <label>Output folder
+          <input id="recording-output-dir" placeholder="sessions" />
+        </label>
+        <label>Filename prefix
+          <input id="recording-prefix" placeholder="optional" />
+        </label>
+        <label class="check-row"><input id="recording-transcript" type="checkbox" /> Save transcript.txt</label>
+        <label class="check-row"><input id="recording-translation" type="checkbox" /> Save translation.txt</label>
+        <label class="check-row"><input id="recording-jsonl" type="checkbox" /> Save segments.jsonl</label>
+        <p class="hint">Current path: <span id="recording-path">not recording</span></p>
       </article>
     </section>
 
@@ -222,6 +277,11 @@
     </section>
 
     <section class="panel">
+      <h2>Session Paragraphs</h2>
+      <div class="session-log" id="session-log"></div>
+    </section>
+
+    <section class="panel">
       <h2>Manual Test Phrase</h2>
       <p class="hint">Use this when testing the glossary or UI flow without live microphone audio.</p>
       <label>Phrase
@@ -236,14 +296,24 @@
   <script>
     const source = document.getElementById('source-language');
     const target = document.getElementById('target-language');
+    const sessionMode = document.getElementById('session-mode');
     const mode = document.getElementById('mode');
+    const pauseThreshold = document.getElementById('pause-threshold');
     const microphoneDevice = document.getElementById('microphone-device');
+    const recordingEnabled = document.getElementById('recording-enabled');
+    const recordingOutputDir = document.getElementById('recording-output-dir');
+    const recordingPrefix = document.getElementById('recording-prefix');
+    const recordingTranscript = document.getElementById('recording-transcript');
+    const recordingTranslation = document.getElementById('recording-translation');
+    const recordingJsonl = document.getElementById('recording-jsonl');
+    const recordingPath = document.getElementById('recording-path');
     const runningState = document.getElementById('running-state');
     const chunkSeconds = document.getElementById('chunk-seconds');
     const transcriptionBackend = document.getElementById('transcription-backend');
     const translationBackend = document.getElementById('translation-backend');
     const latestTranscript = document.getElementById('latest-transcript');
     const latestTranslation = document.getElementById('latest-translation');
+    const sessionLog = document.getElementById('session-log');
     const demoPhrase = document.getElementById('demo-phrase');
     const liveDot = document.getElementById('live-dot');
     const liveLabel = document.getElementById('live-label');
@@ -391,9 +461,19 @@
       if (syncForm || !formHydrated) {
         source.value = status.source_language;
         target.value = status.target_language;
+        sessionMode.value = status.session_mode;
         mode.value = status.mode;
+        pauseThreshold.value = status.pause_threshold_seconds;
         if (status.microphone_device_id !== undefined) {
           microphoneDevice.value = status.microphone_device_id;
+        }
+        if (status.recording) {
+          recordingEnabled.checked = status.recording.enabled;
+          recordingOutputDir.value = status.recording.output_dir;
+          recordingPrefix.value = status.recording.filename_prefix;
+          recordingTranscript.checked = status.recording.save_transcript;
+          recordingTranslation.checked = status.recording.save_translation;
+          recordingJsonl.checked = status.recording.save_segments_jsonl;
         }
         formHydrated = true;
       }
@@ -403,6 +483,8 @@
       translationBackend.textContent = status.translation_backend;
       latestTranscript.textContent = status.latest_transcript || 'Waiting for audio…';
       latestTranslation.textContent = status.latest_translation || 'Waiting for translation…';
+      recordingPath.textContent = status.recording && status.recording.current_path ? status.recording.current_path : 'not recording';
+      renderSessionLog(status.paragraphs || [], status.session_mode);
       liveDot.classList.toggle('on', status.running);
       liveLabel.textContent = status.running ? 'Live audio is active' : 'Idle';
       return status;
@@ -431,12 +513,44 @@
         body: JSON.stringify({
           source_language: source.value,
           target_language: target.value,
+          session_mode: sessionMode.value,
           mode: mode.value,
           microphone: selected ? selected.textContent : 'default',
-          microphone_device_id: microphoneDevice.value
+          microphone_device_id: microphoneDevice.value,
+          pause_threshold_seconds: Number(pauseThreshold.value || 7),
+          recording: {
+            enabled: recordingEnabled.checked,
+            output_dir: recordingOutputDir.value || 'sessions',
+            filename_prefix: recordingPrefix.value,
+            save_transcript: recordingTranscript.checked,
+            save_translation: recordingTranslation.checked,
+            save_segments_jsonl: recordingJsonl.checked
+          }
         })
       });
       return refreshStatus({ syncForm: true });
+    }
+
+    function renderSessionLog(paragraphs, currentMode) {
+      if (!paragraphs.length) {
+        sessionLog.innerHTML = '<div class="hint">No session text yet.</div>';
+        return;
+      }
+      sessionLog.innerHTML = paragraphs.map((paragraph) => {
+        const transcript = paragraph.transcript_text ? `<strong>Transcript</strong><div>${escapeHtml(paragraph.transcript_text)}</div>` : '';
+        const translation = currentMode === 'translate' && paragraph.translation_text ? `<strong>Translation</strong><div>${escapeHtml(paragraph.translation_text)}</div>` : '';
+        return `<article class="session-paragraph">${transcript}${translation}</article>`;
+      }).join('');
+      sessionLog.scrollTop = sessionLog.scrollHeight;
+    }
+
+    function escapeHtml(value) {
+      return String(value)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#039;');
     }
 
     async function startSession() {
@@ -446,7 +560,7 @@
         try {
           const result = await uploadChunk(wav);
           latestTranscript.textContent = result.transcript || latestTranscript.textContent;
-          latestTranslation.textContent = result.translation || latestTranslation.textContent;
+          latestTranslation.textContent = result.translation || result.output || latestTranslation.textContent;
         } catch (error) {
           console.error(error);
         }
@@ -463,6 +577,10 @@
     document.getElementById('save-button').addEventListener('click', saveSettings);
     document.getElementById('start-button').addEventListener('click', startSession);
     document.getElementById('stop-button').addEventListener('click', stopSession);
+    document.getElementById('reset-button').addEventListener('click', async () => {
+      await api('/api/session/reset', { method: 'POST', body: '{}' });
+      await refreshStatus({ syncForm: true });
+    });
     document.getElementById('projection-button').addEventListener('click', () => {
       window.open('/projection', '_blank', 'noopener');
     });
@@ -472,7 +590,7 @@
         body: JSON.stringify({ text: demoPhrase.value })
       });
       latestTranscript.textContent = result.transcript || latestTranscript.textContent;
-      latestTranslation.textContent = result.translation || latestTranslation.textContent;
+      latestTranslation.textContent = result.translation || result.output || latestTranslation.textContent;
       demoPhrase.value = '';
       await refreshStatus({ syncForm: true });
     });

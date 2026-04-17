@@ -12,6 +12,14 @@ third_party/whisper.cpp
 
 The setup script also builds `whisper-server` and downloads the Whisper `base` and `small` multilingual models.
 
+`scripts/setup-egyptian-whisper.sh` optionally downloads a Whisper-compatible Egyptian Arabic model from Hugging Face and converts it to:
+
+```text
+third_party/whisper.cpp/models/ggml-medium-egy.bin
+```
+
+This optional setup requires `git-lfs` because Hugging Face model weights are stored through Git LFS.
+
 Reason: `whisper.cpp` is an actively maintained upstream project, and the downloaded model files are hundreds of megabytes. Keeping them out of this repository keeps clones fast and avoids storing generated artifacts in Git.
 
 ## Argos Translate
