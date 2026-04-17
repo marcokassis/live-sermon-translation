@@ -20,9 +20,21 @@ This repository now contains a real local runtime, not just the original C++ sca
 - Real local Arabic/English translation
 - Projection page for congregation screens
 - Persistent settings in `config/app.config.json`
-- Fast and standard Whisper modes
+- Fast, standard, and Egyptian Arabic ASR modes
+- Transcribe-only mode for ASR testing or sermon transcripts
+- Optional session saving for transcript, translation, Markdown, and JSONL segment files
+- Natural paragraph-style projection with older paragraphs fading upward
 
 The older C++ scaffold is still in `src/`, but the production run path is the Python 3.11 runtime because it cleanly handles browser audio proxying, Whisper process control, and offline translation in one place.
+
+## Requirements
+
+- macOS or Linux
+- Python 3.11
+- `git`
+- `cmake`
+- A Chromium-based browser is recommended for the operator page and microphone capture
+- Internet access during setup only, for dependencies and model downloads
 
 ## One-time setup
 
@@ -39,6 +51,14 @@ That script will:
 - install Faster Whisper for the Egyptian Arabic mode
 - install the offline `ar->en` and `en->ar` Argos models
 - create `config/app.config.json` if it does not exist
+
+For best Egyptian Arabic quality, also run:
+
+```bash
+./scripts/setup-egyptian-whisper.sh
+```
+
+This pre-downloads the Egyptian Arabic model and `large-v3-turbo` fallback so the first live session does not pause to download models.
 
 Downloaded third-party source, model files, build output, and Python virtual environments are intentionally ignored by Git. See `THIRD_PARTY.md`.
 
@@ -67,6 +87,8 @@ Then open:
 - `fast`: uses `ggml-base.bin` with 3-second chunks
 - `standard`: uses `ggml-small.bin` with 5-second chunks
 - `egyptian`: uses `nabbra/whisper-medium-egyptian-arabic-ct2`, a Faster Whisper/CTranslate2 conversion of the Egyptian Arabic fine-tuned `MAdel121/whisper-medium-egy`, with 6-second chunks
+
+For Arabic source sermons, use `egyptian`. For English source sermons, use `fast` or `standard`.
 
 Edit `config/app.config.json` if you want different model paths, ports, or chunk timings.
 
