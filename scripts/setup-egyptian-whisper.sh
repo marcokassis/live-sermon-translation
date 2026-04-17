@@ -5,6 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 MODEL_REPO="${EGYPTIAN_WHISPER_REPO:-nabbra/whisper-medium-egyptian-arabic-ct2}"
+FALLBACK_MODEL="${EGYPTIAN_WHISPER_FALLBACK_MODEL:-large-v3-turbo}"
 DOWNLOAD_ROOT="${EGYPTIAN_WHISPER_DOWNLOAD_ROOT:-third_party/hf-models/faster-whisper}"
 
 if [ ! -x .venv311/bin/python ]; then
@@ -17,22 +18,23 @@ mkdir -p "$DOWNLOAD_ROOT"
 
 KMP_DUPLICATE_LIB_OK=TRUE \
 EGYPTIAN_WHISPER_REPO="$MODEL_REPO" \
+EGYPTIAN_WHISPER_FALLBACK_MODEL="$FALLBACK_MODEL" \
 EGYPTIAN_WHISPER_DOWNLOAD_ROOT="$DOWNLOAD_ROOT" \
 .venv311/bin/python - <<'PY'
 import os
-from faster_whisper import WhisperModel
+from faster_whisper.utils import download_model
 
 model_repo = os.environ["EGYPTIAN_WHISPER_REPO"]
+fallback_model = os.environ["EGYPTIAN_WHISPER_FALLBACK_MODEL"]
 download_root = os.environ["EGYPTIAN_WHISPER_DOWNLOAD_ROOT"]
 
-WhisperModel(
-    model_repo,
-    device="cpu",
-    compute_type="int8",
-    download_root=download_root,
-    cpu_threads=os.cpu_count() or 4,
-    num_workers=1,
-)
-print(f"Egyptian Faster Whisper model ready: {model_repo}")
+for model_name in [model_repo, fallback_model]:
+    if not model_name:
+        continue
+    download_model(
+        model_name,
+        cache_dir=download_root,
+    )
+    print(f"Faster Whisper model cached: {model_name}")
 print(f"Cached under: {download_root}")
 PY

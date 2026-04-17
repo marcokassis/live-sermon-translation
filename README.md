@@ -84,9 +84,9 @@ Pre-download it before church use:
 ./scripts/setup-egyptian-whisper.sh
 ```
 
-This caches the model under `third_party/hf-models/faster-whisper`. If you skip this step, the first use of Egyptian mode will download the model automatically and may take several minutes.
+This caches the Egyptian model and the `large-v3-turbo` quality fallback under `third_party/hf-models/faster-whisper`. If you skip this step, the first use of Egyptian mode will download missing models automatically and may take several minutes.
 
-The model is a CTranslate2/Faster Whisper conversion of a Whisper Medium model fine-tuned for Egyptian Arabic. The original model card reports validation WER around 18% on its Egyptian Arabic validation set. Quality can still degrade with noisy microphones, echo, music, or very far-field audio, so use the cleanest direct microphone feed available.
+The primary model is a CTranslate2/Faster Whisper conversion of a Whisper Medium model fine-tuned for Egyptian Arabic. The original model card reports validation WER around 18% on its Egyptian Arabic validation set. The runtime also prompts the model to produce Arabic script, repairs common romanized Egyptian artifacts before translation, and retries with `large-v3-turbo` when an Arabic segment contains too much Latin text. Quality can still degrade with noisy microphones, echo, music, or very far-field audio, so use the cleanest direct microphone feed available.
 
 ## Transcription Mode
 

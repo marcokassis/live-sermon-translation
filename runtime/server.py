@@ -66,10 +66,30 @@ DEFAULT_CONFIG = {
             "compute_type": "int8",
             "beam_size": 5,
             "vad_filter": True,
+            "initial_prompt": "هذه عظة كنسية مسيحية باللهجة المصرية. اكتب النص العربي بحروف عربية فقط وليس بحروف إنجليزية. أمثلة: في كنيستنا، ربنا، الكنيسة، القداس، الإنجيل، التناول، والدة الإله، ضابط الكل.",
+            "hotwords": "في كنيستنا ربنا الكنيسة القداس الإنجيل التناول والدة الإله ضابط الكل الثالوث التجسد",
+            "fallback_model": "large-v3-turbo",
+            "fallback_on_latin_ratio": 0.15,
         },
     },
     "translation": {
         "backend": "argos",
+        "arabic_script_repairs": {
+            "fe kenisetna": "في كنيستنا",
+            "fi kenisetna": "في كنيستنا",
+            "fe kenestna": "في كنيستنا",
+            "fi kenestna": "في كنيستنا",
+            "fe kenistan": "في كنيستنا",
+            "fi kenistan": "في كنيستنا",
+            "kenisetna": "كنيستنا",
+            "kenestna": "كنيستنا",
+            "kenistan": "كنيستنا",
+            "rabena": "ربنا",
+            "rabbena": "ربنا",
+            "el kanisa": "الكنيسة",
+            "el kenisa": "الكنيسة",
+            "el kenesa": "الكنيسة"
+        },
         "egyptian_arabic_normalization": {
             "إحنا": "نحن",
             "احنا": "نحن",
@@ -237,6 +257,8 @@ class Translator:
 
 
 ARABIC_DIACRITICS_RE = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]")
+ARABIC_LETTER_RE = re.compile(r"[\u0600-\u06FF]")
+LATIN_LETTER_RE = re.compile(r"[A-Za-z]")
 
 
 def normalize_arabic_text(text: str) -> str:
@@ -266,6 +288,30 @@ def apply_egyptian_normalization(text: str, replacements: dict[str, str]) -> str
     normalized = re.sub(r"(?<!\w)هن([ء-ي]{2,})(?!\w)", r"سن\1", normalized)
     normalized = re.sub(r"(?<!\w)(أريد|نريد|يريد|تريد|نحب|أحب|يحب)\s+(?!أن\b)([ء-ي]{2,})(?!\w)", r"\1 أن \2", normalized)
     return normalized
+
+
+def latin_ratio(text: str) -> float:
+    letters = ARABIC_LETTER_RE.findall(text) + LATIN_LETTER_RE.findall(text)
+    if not letters:
+        return 0.0
+    return len(LATIN_LETTER_RE.findall(text)) / len(letters)
+
+
+def repair_arabic_script(text: str, replacements: dict[str, str]) -> str:
+    if not LATIN_LETTER_RE.search(text):
+        return text
+    repaired = text
+    for source_phrase in sorted(replacements, key=len, reverse=True):
+        target_phrase = replacements[source_phrase]
+        repaired = re.sub(
+            rf"(?<![A-Za-z]){re.escape(source_phrase)}(?![A-Za-z])",
+            target_phrase,
+            repaired,
+            flags=re.IGNORECASE,
+        )
+    repaired = re.sub(r"(?<![A-Za-z])fi(?![A-Za-z])", "في", repaired, flags=re.IGNORECASE)
+    repaired = re.sub(r"(?<![A-Za-z])fe(?![A-Za-z])", "في", repaired, flags=re.IGNORECASE)
+    return " ".join(repaired.split()).strip()
 
 
 class WhisperProcess:
@@ -398,14 +444,17 @@ class WhisperProcess:
 class FasterWhisperProcess:
     def __init__(self, config: dict[str, Any]) -> None:
         self.config = config
-        self.model: Any | None = None
+        self.models: dict[str, Any] = {}
         self.model_name = str(config.get("model", "nabbra/whisper-medium-egyptian-arabic-ct2"))
         self.lock = threading.RLock()
 
-    def ensure_ready(self) -> None:
+    def ensure_ready(self, model_name: str | None = None) -> None:
+        self._model(model_name or self.model_name)
+
+    def _model(self, model_name: str) -> Any:
         with self.lock:
-            if self.model is not None:
-                return
+            if model_name in self.models:
+                return self.models[model_name]
             try:
                 from faster_whisper import WhisperModel
             except ImportError as error:
@@ -413,31 +462,44 @@ class FasterWhisperProcess:
 
             download_root = ROOT / str(self.config.get("download_root", "third_party/hf-models/faster-whisper"))
             download_root.mkdir(parents=True, exist_ok=True)
-            self.model = WhisperModel(
-                self.model_name,
+            self.models[model_name] = WhisperModel(
+                model_name,
                 device=str(self.config.get("device", "cpu")),
                 compute_type=str(self.config.get("compute_type", "int8")),
                 download_root=str(download_root),
                 cpu_threads=int(self.config.get("cpu_threads", os.cpu_count() or 4)),
                 num_workers=int(self.config.get("num_workers", 1)),
             )
+            return self.models[model_name]
 
     def transcribe(self, wav_bytes: bytes, language: str) -> str:
         if not wav_bytes:
             return ""
-        self.ensure_ready()
+        transcript = self._transcribe_with_model(wav_bytes, language, self.model_name)
+        fallback_model = str(self.config.get("fallback_model", "")).strip()
+        threshold = float(self.config.get("fallback_on_latin_ratio", 0.15))
+        if language == "ar" and fallback_model and latin_ratio(transcript) > threshold:
+            retry = self._transcribe_with_model(wav_bytes, language, fallback_model)
+            if retry and latin_ratio(retry) < latin_ratio(transcript):
+                return retry
+        return transcript
+
+    def _transcribe_with_model(self, wav_bytes: bytes, language: str, model_name: str) -> str:
+        model = self._model(model_name)
         fd, wav_path = tempfile.mkstemp(prefix="lst-egyptian-", suffix=".wav")
         try:
             with os.fdopen(fd, "wb") as handle:
                 handle.write(wav_bytes)
-            segments, _info = self.model.transcribe(
+            segments, _info = model.transcribe(
                 wav_path,
                 language=language,
                 task="transcribe",
                 beam_size=int(self.config.get("beam_size", 5)),
                 vad_filter=bool(self.config.get("vad_filter", True)),
-                condition_on_previous_text=False,
+                condition_on_previous_text=bool(self.config.get("condition_on_previous_text", False)),
                 temperature=0.0,
+                initial_prompt=str(self.config.get("initial_prompt", "")) or None,
+                hotwords=str(self.config.get("hotwords", "")) or None,
             )
             return " ".join(segment.text.strip() for segment in segments if segment.text.strip()).strip()
         finally:
@@ -545,6 +607,10 @@ class AppState:
             source_language = self.config["session"]["source_language"]
             target_language = self.config["session"]["target_language"]
             session_mode = self.config["session"].get("session_mode", "translate")
+            translation_config = self.config.get("translation", {})
+
+        if source_language == "ar":
+            cleaned = repair_arabic_script(cleaned, translation_config.get("arabic_script_repairs", {}))
 
         translation = "" if session_mode == "transcribe" else self.translator.translate(cleaned, source_language, target_language)
         output = cleaned if session_mode == "transcribe" else translation

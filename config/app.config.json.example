@@ -42,11 +42,31 @@
       "device": "cpu",
       "compute_type": "int8",
       "beam_size": 5,
-      "vad_filter": true
+      "vad_filter": true,
+      "initial_prompt": "هذه عظة كنسية مسيحية باللهجة المصرية. اكتب النص العربي بحروف عربية فقط وليس بحروف إنجليزية. أمثلة: في كنيستنا، ربنا، الكنيسة، القداس، الإنجيل، التناول، والدة الإله، ضابط الكل.",
+      "hotwords": "في كنيستنا ربنا الكنيسة القداس الإنجيل التناول والدة الإله ضابط الكل الثالوث التجسد",
+      "fallback_model": "large-v3-turbo",
+      "fallback_on_latin_ratio": 0.15
     }
   },
   "translation": {
     "backend": "argos",
+    "arabic_script_repairs": {
+      "fe kenisetna": "في كنيستنا",
+      "fi kenisetna": "في كنيستنا",
+      "fe kenestna": "في كنيستنا",
+      "fi kenestna": "في كنيستنا",
+      "fe kenistan": "في كنيستنا",
+      "fi kenistan": "في كنيستنا",
+      "kenisetna": "كنيستنا",
+      "kenestna": "كنيستنا",
+      "kenistan": "كنيستنا",
+      "rabena": "ربنا",
+      "rabbena": "ربنا",
+      "el kanisa": "الكنيسة",
+      "el kenisa": "الكنيسة",
+      "el kenesa": "الكنيسة"
+    },
     "egyptian_arabic_normalization": {
       "إحنا": "نحن",
       "احنا": "نحن",

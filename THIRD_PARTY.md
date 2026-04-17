@@ -22,7 +22,7 @@ Reason: `whisper.cpp` is an actively maintained upstream project, and the downlo
 third_party/hf-models/faster-whisper
 ```
 
-The default model is `nabbra/whisper-medium-egyptian-arabic-ct2`, a Faster Whisper compatible conversion of `MAdel121/whisper-medium-egy`.
+The default model is `nabbra/whisper-medium-egyptian-arabic-ct2`, a Faster Whisper compatible conversion of `MAdel121/whisper-medium-egy`. The setup script can also cache `large-v3-turbo`, which the runtime uses as a quality fallback when the Egyptian model emits romanized Arabic.
 
 Reason: model weights are generated/downloaded artifacts and should not be committed. They can be recreated from the setup script and are machine-specific in size and cache layout.
 
