@@ -161,6 +161,18 @@
       font-size: 0.92rem;
       line-height: 1.5;
     }
+    .alert {
+      display: none;
+      border: 1px solid rgba(201, 47, 23, 0.34);
+      background: rgba(201, 47, 23, 0.09);
+      color: #7f2113;
+      border-radius: 16px;
+      padding: 12px 14px;
+      line-height: 1.45;
+    }
+    .alert.visible {
+      display: block;
+    }
     .live-dot {
       display: inline-block;
       width: 10px;
@@ -186,6 +198,7 @@
       <h1>Live Sermon Translation</h1>
       <p>Runs locally on the church machine. The operator page captures microphone audio in the browser, sends WAV chunks to the local Whisper server, translates the text offline, and updates the fullscreen projection page for the congregation.</p>
     </section>
+    <section class="alert" id="error-box"></section>
 
     <section class="grid">
       <article class="panel">
@@ -260,6 +273,7 @@
       <div class="status-row">
         <div class="metric">Session<strong id="running-state">stopped</strong></div>
         <div class="metric">Chunk length<strong id="chunk-seconds">3.0s</strong></div>
+        <div class="metric">Loaded model<strong id="effective-mode">fast</strong></div>
         <div class="metric">Speech-to-text<strong id="transcription-backend">whisper.cpp</strong></div>
         <div class="metric">Translation<strong id="translation-backend">argos</strong></div>
       </div>
@@ -308,6 +322,7 @@
     const recordingJsonl = document.getElementById('recording-jsonl');
     const recordingPath = document.getElementById('recording-path');
     const runningState = document.getElementById('running-state');
+    const effectiveMode = document.getElementById('effective-mode');
     const chunkSeconds = document.getElementById('chunk-seconds');
     const transcriptionBackend = document.getElementById('transcription-backend');
     const translationBackend = document.getElementById('translation-backend');
@@ -317,6 +332,7 @@
     const demoPhrase = document.getElementById('demo-phrase');
     const liveDot = document.getElementById('live-dot');
     const liveLabel = document.getElementById('live-label');
+    const errorBox = document.getElementById('error-box');
     let formHydrated = false;
 
     class BrowserRecorder {
@@ -443,6 +459,17 @@
       return response.json();
     }
 
+    function showError(error) {
+      const message = error instanceof Error ? error.message : String(error);
+      errorBox.textContent = message;
+      errorBox.classList.add('visible');
+    }
+
+    function clearError() {
+      errorBox.textContent = '';
+      errorBox.classList.remove('visible');
+    }
+
     async function uploadChunk(blob) {
       const response = await fetch('/api/transcribe', {
         method: 'POST',
@@ -478,6 +505,7 @@
         formHydrated = true;
       }
       runningState.textContent = status.running ? 'running' : 'stopped';
+      effectiveMode.textContent = status.effective_mode || status.mode;
       chunkSeconds.textContent = `${status.chunk_seconds.toFixed(1)}s`;
       transcriptionBackend.textContent = status.transcription_backend;
       translationBackend.textContent = status.translation_backend;
@@ -487,6 +515,9 @@
       renderSessionLog(status.paragraphs || [], status.session_mode);
       liveDot.classList.toggle('on', status.running);
       liveLabel.textContent = status.running ? 'Live audio is active' : 'Idle';
+      if (status.last_error) {
+        showError(status.last_error);
+      }
       return status;
     }
 
@@ -507,6 +538,7 @@
     }
 
     async function saveSettings() {
+      clearError();
       const selected = microphoneDevice.selectedOptions[0];
       await api('/api/settings', {
         method: 'POST',
@@ -554,24 +586,36 @@
     }
 
     async function startSession() {
-      const status = await saveSettings();
-      await api('/api/start', { method: 'POST', body: '{}' });
-      await recorder.start(status.microphone_device_id, status.chunk_seconds, async (wav) => {
-        try {
-          const result = await uploadChunk(wav);
-          latestTranscript.textContent = result.transcript || latestTranscript.textContent;
-          latestTranslation.textContent = result.translation || result.output || latestTranslation.textContent;
-        } catch (error) {
-          console.error(error);
-        }
-      });
-      await refreshStatus({ syncForm: true });
+      try {
+        clearError();
+        const status = await saveSettings();
+        const started = await api('/api/start', { method: 'POST', body: '{}' });
+        const activeStatus = started.status || status;
+        await recorder.start(activeStatus.microphone_device_id, activeStatus.chunk_seconds, async (wav) => {
+          try {
+            const result = await uploadChunk(wav);
+            latestTranscript.textContent = result.transcript || latestTranscript.textContent;
+            latestTranslation.textContent = result.translation || result.output || latestTranslation.textContent;
+          } catch (error) {
+            console.error(error);
+            showError(error);
+          }
+        });
+        await refreshStatus({ syncForm: true });
+      } catch (error) {
+        showError(error);
+      }
     }
 
     async function stopSession() {
-      await recorder.stop();
-      await api('/api/stop', { method: 'POST', body: '{}' });
-      await refreshStatus({ syncForm: true });
+      try {
+        clearError();
+        await recorder.stop();
+        await api('/api/stop', { method: 'POST', body: '{}' });
+        await refreshStatus({ syncForm: true });
+      } catch (error) {
+        showError(error);
+      }
     }
 
     document.getElementById('save-button').addEventListener('click', saveSettings);
@@ -582,7 +626,7 @@
       await refreshStatus({ syncForm: true });
     });
     document.getElementById('projection-button').addEventListener('click', () => {
-      window.open('/projection', '_blank', 'noopener');
+      window.open(new URL('/projection', window.location.origin).href, '_blank', 'noopener');
     });
     document.getElementById('demo-button').addEventListener('click', async () => {
       const result = await api('/api/demo/phrase', {

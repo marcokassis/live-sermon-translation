@@ -261,17 +261,23 @@ class WhisperProcess:
         self.current_mode: str | None = None
         self.log_path = ROOT / "runtime" / "whisper-server.log"
 
-    def ensure_started(self, mode: str) -> None:
+    def ensure_started(self, mode: str) -> str:
+        requested_mode = mode
+        model_path = ROOT / self.config["models"].get(mode, "")
+        if not model_path.exists() and mode == "egyptian":
+            mode = "standard"
+            model_path = ROOT / self.config["models"][mode]
+
         if self.process and self.process.poll() is None and self.current_mode == mode:
+            self.last_effective_mode = mode
             return
         self.stop()
 
-        model_path = ROOT / self.config["models"][mode]
         binary_path = ROOT / self.config["binary_path"]
         if not binary_path.exists():
             raise RuntimeError(f"whisper-server binary not found: {binary_path}")
         if not model_path.exists():
-            raise RuntimeError(f"whisper model not found for mode '{mode}': {model_path}")
+            raise RuntimeError(f"whisper model not found for mode '{requested_mode}': {model_path}")
 
         prefer_gpu = bool(self.config.get("prefer_gpu", True))
         attempts = [prefer_gpu] if not prefer_gpu else [True, False]
@@ -279,7 +285,7 @@ class WhisperProcess:
         for use_gpu in attempts:
             try:
                 self._launch(binary_path, model_path, mode, use_gpu)
-                return
+                return mode
             except Exception as error:
                 last_error = error
                 self.stop()
@@ -397,6 +403,8 @@ class AppState:
         self.next_paragraph_id = 1
         self.next_segment_id = 1
         self.recording_path: Path | None = None
+        self.last_error = ""
+        self.effective_mode = self.config["session"].get("mode", "fast")
 
     def persist(self) -> None:
         save_json(self.config_path, self.config)
@@ -423,9 +431,17 @@ class AppState:
     def start(self) -> None:
         with self.lock:
             mode = self.config["session"]["mode"]
-        self.whisper.ensure_started(mode)
+        try:
+            effective_mode = self.whisper.ensure_started(mode)
+        except Exception as error:
+            with self.lock:
+                self.running = False
+                self.last_error = str(error)
+            raise
         with self.lock:
             self.running = True
+            self.effective_mode = effective_mode
+            self.last_error = ""
             self._ensure_recording_started()
 
     def stop(self) -> None:
@@ -564,7 +580,7 @@ class AppState:
         with self.lock:
             session = self.config["session"]
             whisper = self.config["whisper"]
-            chunk_seconds = session.get("chunk_seconds", {}).get(session["mode"], 4.0)
+            chunk_seconds = session.get("chunk_seconds", {}).get(self.effective_mode or session["mode"], 4.0)
             recording = self.config.get("recording", {})
             return {
                 "running": self.running,
@@ -572,6 +588,7 @@ class AppState:
                 "target_language": session["target_language"],
                 "session_mode": session.get("session_mode", "translate"),
                 "mode": session["mode"],
+                "effective_mode": self.effective_mode,
                 "microphone": session.get("microphone", "default"),
                 "microphone_device_id": session.get("microphone_device_id", ""),
                 "pause_threshold_seconds": float(session.get("pause_threshold_seconds", 7.0)),
@@ -585,6 +602,7 @@ class AppState:
                 "transcription_backend": "whisper.cpp",
                 "translation_backend": self.config["translation"]["backend"],
                 "whisper_url": f"http://{whisper['host']}:{whisper['port']}",
+                "last_error": self.last_error,
                 "recording": {
                     "enabled": bool(recording.get("enabled", False)),
                     "output_dir": recording.get("output_dir", "sessions"),
