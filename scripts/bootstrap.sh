@@ -15,7 +15,7 @@ fi
 
 python3.11 -m venv .venv311
 .venv311/bin/pip install --upgrade pip
-.venv311/bin/pip install "numpy<2" argostranslate==1.9.6 requests
+.venv311/bin/pip install "numpy<2" argostranslate==1.9.6 requests faster-whisper
 
 cmake -S third_party/whisper.cpp -B third_party/whisper.cpp/build -DWHISPER_BUILD_EXAMPLES=ON
 cmake --build third_party/whisper.cpp/build --target whisper-server
@@ -23,7 +23,7 @@ cmake --build third_party/whisper.cpp/build --target whisper-server
 bash third_party/whisper.cpp/models/download-ggml-model.sh base
 bash third_party/whisper.cpp/models/download-ggml-model.sh small
 
-echo "Optional: run scripts/setup-egyptian-whisper.sh to add the Egyptian Arabic Whisper model profile."
+echo "Optional but recommended: run scripts/setup-egyptian-whisper.sh to pre-download the Egyptian Arabic ASR model."
 
 OMP_NUM_THREADS=1 .venv311/bin/python - <<'PY'
 import argostranslate.package

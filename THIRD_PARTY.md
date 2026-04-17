@@ -12,15 +12,19 @@ third_party/whisper.cpp
 
 The setup script also builds `whisper-server` and downloads the Whisper `base` and `small` multilingual models.
 
-`scripts/setup-egyptian-whisper.sh` optionally downloads a Whisper-compatible Egyptian Arabic model from Hugging Face and converts it to:
+Reason: `whisper.cpp` is an actively maintained upstream project, and the downloaded model files are hundreds of megabytes. Keeping them out of this repository keeps clones fast and avoids storing generated artifacts in Git.
+
+## Faster Whisper Egyptian Arabic
+
+`scripts/bootstrap.sh` installs the Faster Whisper runtime. `scripts/setup-egyptian-whisper.sh` optionally pre-downloads the Egyptian Arabic CTranslate2 model:
 
 ```text
-third_party/whisper.cpp/models/ggml-medium-egy.bin
+third_party/hf-models/faster-whisper
 ```
 
-This optional setup requires `git-lfs` because Hugging Face model weights are stored through Git LFS.
+The default model is `nabbra/whisper-medium-egyptian-arabic-ct2`, a Faster Whisper compatible conversion of `MAdel121/whisper-medium-egy`.
 
-Reason: `whisper.cpp` is an actively maintained upstream project, and the downloaded model files are hundreds of megabytes. Keeping them out of this repository keeps clones fast and avoids storing generated artifacts in Git.
+Reason: model weights are generated/downloaded artifacts and should not be committed. They can be recreated from the setup script and are machine-specific in size and cache layout.
 
 ## Argos Translate
 
@@ -30,6 +34,7 @@ Reason: `whisper.cpp` is an actively maintained upstream project, and the downlo
 argostranslate==1.9.6
 numpy<2
 requests
+faster-whisper
 ```
 
 The Arabic-English and English-Arabic Argos model packages are downloaded into the local Argos package cache during bootstrap.

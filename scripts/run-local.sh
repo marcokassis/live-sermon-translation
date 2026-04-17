@@ -9,4 +9,4 @@ if [ ! -x .venv311/bin/python ]; then
   exit 1
 fi
 
-exec env OMP_NUM_THREADS=1 .venv311/bin/python runtime/server.py
+exec env OMP_NUM_THREADS=1 KMP_DUPLICATE_LIB_OK=TRUE .venv311/bin/python runtime/server.py

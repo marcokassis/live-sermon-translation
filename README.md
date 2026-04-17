@@ -1,10 +1,11 @@
 # Live Sermon Translation
 
-Local sermon captioning and translation for church projection workflows. The production runtime uses `whisper.cpp` for speech-to-text, `Argos Translate` for offline Arabic/English translation, editable JSON glossary files for fixed theological terms, and a browser-based operator/projection interface.
+Local sermon captioning and translation for church projection workflows. The production runtime uses `whisper.cpp` for general speech-to-text, Faster Whisper for Egyptian Arabic ASR, `Argos Translate` for offline Arabic/English translation, editable JSON glossary files for fixed theological terms, and a browser-based operator/projection interface.
 
 ## Production stack
 
 - `whisper.cpp` HTTP server for transcription
+- Faster Whisper with an Egyptian Arabic fine-tuned model for Arabic source sermons
 - Python 3.11 local control server in `runtime/server.py`
 - Browser microphone capture with WAV chunk upload
 - Argos Translate offline `ar->en` and `en->ar` models
@@ -35,6 +36,7 @@ That script will:
 - install the Python translation runtime
 - build `third_party/whisper.cpp/build/bin/whisper-server`
 - download the `base` and `small` Whisper multilingual models
+- install Faster Whisper for the Egyptian Arabic mode
 - install the offline `ar->en` and `en->ar` Argos models
 - create `config/app.config.json` if it does not exist
 
@@ -64,25 +66,27 @@ Then open:
 
 - `fast`: uses `ggml-base.bin` with 3-second chunks
 - `standard`: uses `ggml-small.bin` with 5-second chunks
-- `egyptian`: uses an optional Egyptian Arabic fine-tuned Whisper model with 6-second chunks
+- `egyptian`: uses `nabbra/whisper-medium-egyptian-arabic-ct2`, a Faster Whisper/CTranslate2 conversion of the Egyptian Arabic fine-tuned `MAdel121/whisper-medium-egy`, with 6-second chunks
 
 Edit `config/app.config.json` if you want different model paths, ports, or chunk timings.
 
 ## Egyptian Arabic ASR Model
 
-The `egyptian` mode expects:
+The `egyptian` mode is the recommended mode for Arabic source sermons in Egyptian dialect. It uses:
 
 ```text
-third_party/whisper.cpp/models/ggml-medium-egy.bin
+nabbra/whisper-medium-egyptian-arabic-ct2
 ```
 
-To attempt setup:
+Pre-download it before church use:
 
 ```bash
 ./scripts/setup-egyptian-whisper.sh
 ```
 
-This downloads a Whisper-compatible Egyptian Arabic Hugging Face model and converts it for `whisper.cpp`. It requires `git-lfs`. If the conversion fails on a machine, `fast` and `standard` still work.
+This caches the model under `third_party/hf-models/faster-whisper`. If you skip this step, the first use of Egyptian mode will download the model automatically and may take several minutes.
+
+The model is a CTranslate2/Faster Whisper conversion of a Whisper Medium model fine-tuned for Egyptian Arabic. The original model card reports validation WER around 18% on its Egyptian Arabic validation set. Quality can still degrade with noisy microphones, echo, music, or very far-field audio, so use the cleanest direct microphone feed available.
 
 ## Transcription Mode
 
@@ -136,5 +140,4 @@ The runtime protects glossary phrases before translation and restores the canoni
 
 - This runtime assumes the sermon stays in one selected source language per session.
 - Browser microphone permissions are required because audio is captured from the operator page.
-- `whisper.cpp` is local and does not require internet after setup is complete.
-- Argos Translate is also local and does not require internet after setup is complete.
+- `whisper.cpp`, Faster Whisper, and Argos Translate are local and do not require internet after setup is complete.

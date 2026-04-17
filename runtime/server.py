@@ -7,6 +7,7 @@ import os
 import re
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -15,6 +16,8 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
 import argostranslate.translate
 import requests
@@ -52,6 +55,17 @@ DEFAULT_CONFIG = {
         "prompts": {
             "ar": "هذه عظة كنسية مسيحية باللهجة المصرية. المصطلحات المحتملة: والدة الإله، ضابط الكل، القداس، الإنجيل، التناول، القديس، الثالوث، التجسد.",
             "en": "This is a Christian church sermon. Likely terms include Theotokos, Pantocrator, liturgy, Gospel, communion, saint, Trinity, incarnation.",
+        },
+    },
+    "asr": {
+        "egyptian_backend": "faster_whisper",
+        "faster_whisper": {
+            "model": "nabbra/whisper-medium-egyptian-arabic-ct2",
+            "download_root": "third_party/hf-models/faster-whisper",
+            "device": "cpu",
+            "compute_type": "int8",
+            "beam_size": 5,
+            "vad_filter": True,
         },
     },
     "translation": {
@@ -270,7 +284,7 @@ class WhisperProcess:
 
         if self.process and self.process.poll() is None and self.current_mode == mode:
             self.last_effective_mode = mode
-            return
+            return mode
         self.stop()
 
         binary_path = ROOT / self.config["binary_path"]
@@ -381,6 +395,58 @@ class WhisperProcess:
         return str(payload).strip()
 
 
+class FasterWhisperProcess:
+    def __init__(self, config: dict[str, Any]) -> None:
+        self.config = config
+        self.model: Any | None = None
+        self.model_name = str(config.get("model", "nabbra/whisper-medium-egyptian-arabic-ct2"))
+        self.lock = threading.RLock()
+
+    def ensure_ready(self) -> None:
+        with self.lock:
+            if self.model is not None:
+                return
+            try:
+                from faster_whisper import WhisperModel
+            except ImportError as error:
+                raise RuntimeError("faster-whisper is not installed; run scripts/bootstrap.sh") from error
+
+            download_root = ROOT / str(self.config.get("download_root", "third_party/hf-models/faster-whisper"))
+            download_root.mkdir(parents=True, exist_ok=True)
+            self.model = WhisperModel(
+                self.model_name,
+                device=str(self.config.get("device", "cpu")),
+                compute_type=str(self.config.get("compute_type", "int8")),
+                download_root=str(download_root),
+                cpu_threads=int(self.config.get("cpu_threads", os.cpu_count() or 4)),
+                num_workers=int(self.config.get("num_workers", 1)),
+            )
+
+    def transcribe(self, wav_bytes: bytes, language: str) -> str:
+        if not wav_bytes:
+            return ""
+        self.ensure_ready()
+        fd, wav_path = tempfile.mkstemp(prefix="lst-egyptian-", suffix=".wav")
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(wav_bytes)
+            segments, _info = self.model.transcribe(
+                wav_path,
+                language=language,
+                task="transcribe",
+                beam_size=int(self.config.get("beam_size", 5)),
+                vad_filter=bool(self.config.get("vad_filter", True)),
+                condition_on_previous_text=False,
+                temperature=0.0,
+            )
+            return " ".join(segment.text.strip() for segment in segments if segment.text.strip()).strip()
+        finally:
+            try:
+                os.unlink(wav_path)
+            except FileNotFoundError:
+                pass
+
+
 class AppState:
     def __init__(self, config_path: Path) -> None:
         if not config_path.exists() and EXAMPLE_CONFIG_PATH.exists():
@@ -391,6 +457,7 @@ class AppState:
         self.glossary = Glossary(glossary_paths)
         self.translator = Translator(self.glossary, self.config.get("translation", {}))
         self.whisper = WhisperProcess(self.config["whisper"])
+        self.faster_whisper = FasterWhisperProcess(self.config.get("asr", {}).get("faster_whisper", {}))
         self.lock = threading.RLock()
         self.running = False
         self.latest_transcript = ""
@@ -405,6 +472,7 @@ class AppState:
         self.recording_path: Path | None = None
         self.last_error = ""
         self.effective_mode = self.config["session"].get("mode", "fast")
+        self.transcription_backend = "whisper.cpp"
 
     def persist(self) -> None:
         save_json(self.config_path, self.config)
@@ -431,8 +499,16 @@ class AppState:
     def start(self) -> None:
         with self.lock:
             mode = self.config["session"]["mode"]
+            use_faster_whisper = self._use_faster_whisper_locked()
         try:
-            effective_mode = self.whisper.ensure_started(mode)
+            if use_faster_whisper:
+                self.whisper.stop()
+                self.faster_whisper.ensure_ready()
+                effective_mode = "egyptian"
+                transcription_backend = "faster-whisper"
+            else:
+                effective_mode = self.whisper.ensure_started(mode)
+                transcription_backend = "whisper.cpp"
         except Exception as error:
             with self.lock:
                 self.running = False
@@ -441,6 +517,7 @@ class AppState:
         with self.lock:
             self.running = True
             self.effective_mode = effective_mode
+            self.transcription_backend = transcription_backend
             self.last_error = ""
             self._ensure_recording_started()
 
@@ -448,6 +525,14 @@ class AppState:
         with self.lock:
             self.running = False
         self.whisper.stop()
+
+    def transcribe(self, wav_bytes: bytes) -> str:
+        with self.lock:
+            language = self.config["session"]["source_language"]
+            use_faster_whisper = self._use_faster_whisper_locked()
+        if use_faster_whisper:
+            return self.faster_whisper.transcribe(wav_bytes, language)
+        return self.whisper.transcribe(wav_bytes, language)
 
     def process_transcript(self, transcript: str) -> dict[str, str]:
         cleaned = " ".join(transcript.split()).strip()
@@ -484,6 +569,15 @@ class AppState:
             self.next_paragraph_id = 1
             self.next_segment_id = 1
             self.recording_path = None
+
+    def _use_faster_whisper_locked(self) -> bool:
+        session = self.config["session"]
+        asr_config = self.config.get("asr", {})
+        return (
+            session.get("source_language") == "ar"
+            and session.get("mode") == "egyptian"
+            and asr_config.get("egyptian_backend", "faster_whisper") == "faster_whisper"
+        )
 
     def _append_segment(self, transcript: str, translation: str, output: str) -> dict[str, Any]:
         now = time.time()
@@ -599,7 +693,7 @@ class AppState:
                 "paragraphs": list(self.paragraphs),
                 "segments": list(self.segments[-30:]),
                 "projection_lines": [p["output_text"] for p in self.paragraphs if p["output_text"]],
-                "transcription_backend": "whisper.cpp",
+                "transcription_backend": self.transcription_backend,
                 "translation_backend": self.config["translation"]["backend"],
                 "whisper_url": f"http://{whisper['host']}:{whisper['port']}",
                 "last_error": self.last_error,
@@ -671,7 +765,7 @@ class AppHandler(BaseHTTPRequestHandler):
             if self.path == "/api/transcribe":
                 STATE.start()
                 wav_bytes = self._raw_body()
-                transcript = STATE.whisper.transcribe(wav_bytes, STATE.config["session"]["source_language"])
+                transcript = STATE.transcribe(wav_bytes)
                 self._send_json(STATE.process_transcript(transcript))
                 return
             self.send_error(HTTPStatus.NOT_FOUND, "Not found")
