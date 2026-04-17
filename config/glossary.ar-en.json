@@ -1,0 +1,58 @@
+[
+  {
+    "source_phrase": "والدة الإله",
+    "target_phrase": "Theotokos",
+    "direction": "ar->en",
+    "protected_term": false,
+    "priority": 100
+  },
+  {
+    "source_phrase": "ضابط الكل",
+    "target_phrase": "Pantocrator",
+    "direction": "ar->en",
+    "protected_term": false,
+    "priority": 100
+  },
+  {
+    "source_phrase": "القداس",
+    "target_phrase": "the liturgy",
+    "direction": "ar->en",
+    "protected_term": false,
+    "priority": 90
+  },
+  {
+    "source_phrase": "التناول",
+    "target_phrase": "communion",
+    "direction": "ar->en",
+    "protected_term": false,
+    "priority": 90
+  },
+  {
+    "source_phrase": "الانجيل",
+    "target_phrase": "the Gospel",
+    "direction": "ar->en",
+    "protected_term": false,
+    "priority": 90
+  },
+  {
+    "source_phrase": "الإنجيل",
+    "target_phrase": "the Gospel",
+    "direction": "ar->en",
+    "protected_term": false,
+    "priority": 90
+  },
+  {
+    "source_phrase": "الثالوث",
+    "target_phrase": "the Trinity",
+    "direction": "ar->en",
+    "protected_term": false,
+    "priority": 90
+  },
+  {
+    "source_phrase": "التجسد",
+    "target_phrase": "the Incarnation",
+    "direction": "ar->en",
+    "protected_term": false,
+    "priority": 90
+  }
+]

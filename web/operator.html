@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Live Sermon Translation</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f2eee5;
+      --paper: rgba(255, 250, 241, 0.92);
+      --ink: #1d1a16;
+      --muted: #6b6259;
+      --line: #d8c9b1;
+      --accent: #8d3b17;
+      --accent-soft: #d99b61;
+      --soft: #f7ecdc;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Avenir Next", "Segoe UI", sans-serif;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at top right, rgba(217, 155, 97, 0.18), transparent 25%),
+        linear-gradient(180deg, #f6f2ea 0%, var(--bg) 100%);
+    }
+    main {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 28px 18px 56px;
+      display: grid;
+      gap: 18px;
+    }
+    .hero h1 {
+      margin: 0;
+      font-size: clamp(2rem, 5vw, 3.5rem);
+      letter-spacing: -0.04em;
+    }
+    .hero p {
+      margin: 10px 0 0;
+      color: var(--muted);
+      max-width: 72ch;
+      line-height: 1.55;
+    }
+    .grid {
+      display: grid;
+      gap: 18px;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    }
+    .panel {
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 22px;
+      padding: 20px;
+      box-shadow: 0 18px 40px rgba(53, 34, 14, 0.07);
+      backdrop-filter: blur(10px);
+    }
+    .panel h2 {
+      margin: 0 0 14px;
+      font-size: 1.1rem;
+    }
+    label {
+      display: grid;
+      gap: 6px;
+      font-size: 0.94rem;
+      color: var(--muted);
+      margin-bottom: 14px;
+    }
+    select, input, textarea, button {
+      font: inherit;
+    }
+    select, input, textarea {
+      width: 100%;
+      border-radius: 14px;
+      border: 1px solid var(--line);
+      background: #fff;
+      padding: 12px 14px;
+      color: var(--ink);
+    }
+    textarea {
+      min-height: 110px;
+      resize: vertical;
+    }
+    .buttons {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    button {
+      border: 0;
+      border-radius: 999px;
+      padding: 12px 16px;
+      font-weight: 700;
+      cursor: pointer;
+      background: var(--accent);
+      color: white;
+    }
+    button.secondary {
+      background: #eedfca;
+      color: var(--ink);
+    }
+    .status-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 12px;
+    }
+    .metric {
+      border-radius: 16px;
+      border: 1px solid var(--line);
+      background: var(--soft);
+      padding: 12px;
+      color: var(--muted);
+    }
+    .metric strong {
+      display: block;
+      margin-top: 4px;
+      color: var(--ink);
+      font-size: 1.15rem;
+    }
+    .caption-box {
+      min-height: 110px;
+      border-radius: 16px;
+      border: 1px dashed var(--line);
+      background: #fcf7ef;
+      padding: 14px;
+      white-space: pre-wrap;
+      line-height: 1.5;
+    }
+    .hint {
+      color: var(--muted);
+      font-size: 0.92rem;
+      line-height: 1.5;
+    }
+    .live-dot {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: #c92f17;
+      margin-right: 8px;
+      vertical-align: middle;
+      opacity: 0.35;
+    }
+    .live-dot.on {
+      opacity: 1;
+      box-shadow: 0 0 0 8px rgba(201, 47, 23, 0.12);
+    }
+    a {
+      color: var(--accent);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <section class="hero">
+      <h1>Live Sermon Translation</h1>
+      <p>Runs locally on the church machine. The operator page captures microphone audio in the browser, sends WAV chunks to the local Whisper server, translates the text offline, and updates the fullscreen projection page for the congregation.</p>
+    </section>
+
+    <section class="grid">
+      <article class="panel">
+        <h2>Session Control</h2>
+        <label>Source language
+          <select id="source-language">
+            <option value="ar">Arabic</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+        <label>Target language
+          <select id="target-language">
+            <option value="en">English</option>
+            <option value="ar">Arabic</option>
+          </select>
+        </label>
+        <label>Mode
+          <select id="mode">
+            <option value="fast">Fast</option>
+            <option value="standard">Standard</option>
+          </select>
+        </label>
+        <label>Microphone
+          <select id="microphone-device"></select>
+        </label>
+        <div class="buttons">
+          <button id="save-button">Save Settings</button>
+          <button id="start-button">Start Session</button>
+          <button id="stop-button" class="secondary">Stop Session</button>
+        </div>
+        <p class="hint"><span id="live-dot" class="live-dot"></span><span id="live-label">Idle</span></p>
+      </article>
+
+      <article class="panel">
+        <h2>Projection</h2>
+        <p class="hint">Open the projection page on the TV or projector browser and put it in fullscreen mode.</p>
+        <div class="buttons">
+          <button id="projection-button" class="secondary">Open Projection View</button>
+        </div>
+        <p><a href="/projection" target="_blank" rel="noreferrer">/projection</a></p>
+      </article>
+    </section>
+
+    <section class="panel">
+      <h2>Runtime Status</h2>
+      <div class="status-row">
+        <div class="metric">Session<strong id="running-state">stopped</strong></div>
+        <div class="metric">Chunk length<strong id="chunk-seconds">3.0s</strong></div>
+        <div class="metric">Speech-to-text<strong id="transcription-backend">whisper.cpp</strong></div>
+        <div class="metric">Translation<strong id="translation-backend">argos</strong></div>
+      </div>
+    </section>
+
+    <section class="grid">
+      <article class="panel">
+        <h2>Live Transcript</h2>
+        <div class="caption-box" id="latest-transcript">Waiting for audio…</div>
+      </article>
+      <article class="panel">
+        <h2>Live Translation</h2>
+        <div class="caption-box" id="latest-translation">Waiting for translation…</div>
+      </article>
+    </section>
+
+    <section class="panel">
+      <h2>Manual Test Phrase</h2>
+      <p class="hint">Use this when testing the glossary or UI flow without live microphone audio.</p>
+      <label>Phrase
+        <textarea id="demo-phrase" placeholder="Type a sermon line here..."></textarea>
+      </label>
+      <div class="buttons">
+        <button id="demo-button">Send Phrase</button>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const source = document.getElementById('source-language');
+    const target = document.getElementById('target-language');
+    const mode = document.getElementById('mode');
+    const microphoneDevice = document.getElementById('microphone-device');
+    const runningState = document.getElementById('running-state');
+    const chunkSeconds = document.getElementById('chunk-seconds');
+    const transcriptionBackend = document.getElementById('transcription-backend');
+    const translationBackend = document.getElementById('translation-backend');
+    const latestTranscript = document.getElementById('latest-transcript');
+    const latestTranslation = document.getElementById('latest-translation');
+    const demoPhrase = document.getElementById('demo-phrase');
+    const liveDot = document.getElementById('live-dot');
+    const liveLabel = document.getElementById('live-label');
+    let formHydrated = false;
+
+    class BrowserRecorder {
+      constructor() {
+        this.stream = null;
+        this.audioContext = null;
+        this.sourceNode = null;
+        this.processor = null;
+        this.buffers = [];
+        this.flushTimer = null;
+        this.onChunk = null;
+        this.chunkMs = 3000;
+      }
+
+      async start(deviceId, chunkSeconds, onChunk) {
+        await this.stop();
+        this.chunkMs = Math.max(2000, Math.round(chunkSeconds * 1000));
+        this.onChunk = onChunk;
+        const constraints = deviceId ? { audio: { deviceId: { exact: deviceId } } } : { audio: true };
+        this.stream = await navigator.mediaDevices.getUserMedia(constraints);
+        this.audioContext = new AudioContext();
+        this.sourceNode = this.audioContext.createMediaStreamSource(this.stream);
+        this.processor = this.audioContext.createScriptProcessor(4096, 1, 1);
+        this.processor.onaudioprocess = (event) => {
+          const channel = event.inputBuffer.getChannelData(0);
+          this.buffers.push(new Float32Array(channel));
+        };
+        this.sourceNode.connect(this.processor);
+        this.processor.connect(this.audioContext.destination);
+        this.flushTimer = window.setInterval(() => this.flush(), this.chunkMs);
+      }
+
+      async stop() {
+        if (this.flushTimer) {
+          clearInterval(this.flushTimer);
+          this.flushTimer = null;
+        }
+        await this.flush();
+        if (this.processor) {
+          this.processor.disconnect();
+          this.processor = null;
+        }
+        if (this.sourceNode) {
+          this.sourceNode.disconnect();
+          this.sourceNode = null;
+        }
+        if (this.stream) {
+          for (const track of this.stream.getTracks()) {
+            track.stop();
+          }
+          this.stream = null;
+        }
+        if (this.audioContext) {
+          await this.audioContext.close();
+          this.audioContext = null;
+        }
+      }
+
+      async flush() {
+        if (!this.buffers.length || !this.audioContext || !this.onChunk) {
+          return;
+        }
+        const samples = this.mergeBuffers(this.buffers);
+        this.buffers = [];
+        const wav = this.encodeWav(samples, this.audioContext.sampleRate);
+        if (wav.size > 44) {
+          await this.onChunk(wav);
+        }
+      }
+
+      mergeBuffers(chunks) {
+        const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+        const merged = new Float32Array(total);
+        let offset = 0;
+        for (const chunk of chunks) {
+          merged.set(chunk, offset);
+          offset += chunk.length;
+        }
+        return merged;
+      }
+
+      encodeWav(samples, sampleRate) {
+        const buffer = new ArrayBuffer(44 + samples.length * 2);
+        const view = new DataView(buffer);
+        const writeString = (offset, value) => {
+          for (let i = 0; i < value.length; i += 1) {
+            view.setUint8(offset + i, value.charCodeAt(i));
+          }
+        };
+        writeString(0, 'RIFF');
+        view.setUint32(4, 36 + samples.length * 2, true);
+        writeString(8, 'WAVE');
+        writeString(12, 'fmt ');
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);
+        view.setUint16(22, 1, true);
+        view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate * 2, true);
+        view.setUint16(32, 2, true);
+        view.setUint16(34, 16, true);
+        writeString(36, 'data');
+        view.setUint32(40, samples.length * 2, true);
+        let offset = 44;
+        for (let i = 0; i < samples.length; i += 1) {
+          const value = Math.max(-1, Math.min(1, samples[i]));
+          view.setInt16(offset, value < 0 ? value * 0x8000 : value * 0x7fff, true);
+          offset += 2;
+        }
+        return new Blob([buffer], { type: 'audio/wav' });
+      }
+    }
+
+    const recorder = new BrowserRecorder();
+
+    async function api(path, options = {}) {
+      const response = await fetch(path, {
+        headers: { 'Content-Type': 'application/json' },
+        ...options
+      });
+      if (!response.ok) {
+        const body = await response.text();
+        throw new Error(body || `HTTP ${response.status}`);
+      }
+      return response.json();
+    }
+
+    async function uploadChunk(blob) {
+      const response = await fetch('/api/transcribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'audio/wav' },
+        body: blob
+      });
+      if (!response.ok) {
+        throw new Error(await response.text());
+      }
+      return response.json();
+    }
+
+    async function refreshStatus(options = {}) {
+      const { syncForm = false } = options;
+      const status = await api('/api/status');
+      if (syncForm || !formHydrated) {
+        source.value = status.source_language;
+        target.value = status.target_language;
+        mode.value = status.mode;
+        if (status.microphone_device_id !== undefined) {
+          microphoneDevice.value = status.microphone_device_id;
+        }
+        formHydrated = true;
+      }
+      runningState.textContent = status.running ? 'running' : 'stopped';
+      chunkSeconds.textContent = `${status.chunk_seconds.toFixed(1)}s`;
+      transcriptionBackend.textContent = status.transcription_backend;
+      translationBackend.textContent = status.translation_backend;
+      latestTranscript.textContent = status.latest_transcript || 'Waiting for audio…';
+      latestTranslation.textContent = status.latest_translation || 'Waiting for translation…';
+      liveDot.classList.toggle('on', status.running);
+      liveLabel.textContent = status.running ? 'Live audio is active' : 'Idle';
+      return status;
+    }
+
+    async function loadMicrophones() {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const audioInputs = devices.filter((device) => device.kind === 'audioinput');
+      microphoneDevice.innerHTML = '';
+      const fallback = document.createElement('option');
+      fallback.value = '';
+      fallback.textContent = 'Default microphone';
+      microphoneDevice.appendChild(fallback);
+      for (const device of audioInputs) {
+        const option = document.createElement('option');
+        option.value = device.deviceId;
+        option.textContent = device.label || `Microphone ${microphoneDevice.options.length}`;
+        microphoneDevice.appendChild(option);
+      }
+    }
+
+    async function saveSettings() {
+      const selected = microphoneDevice.selectedOptions[0];
+      await api('/api/settings', {
+        method: 'POST',
+        body: JSON.stringify({
+          source_language: source.value,
+          target_language: target.value,
+          mode: mode.value,
+          microphone: selected ? selected.textContent : 'default',
+          microphone_device_id: microphoneDevice.value
+        })
+      });
+      return refreshStatus({ syncForm: true });
+    }
+
+    async function startSession() {
+      const status = await saveSettings();
+      await api('/api/start', { method: 'POST', body: '{}' });
+      await recorder.start(status.microphone_device_id, status.chunk_seconds, async (wav) => {
+        try {
+          const result = await uploadChunk(wav);
+          latestTranscript.textContent = result.transcript || latestTranscript.textContent;
+          latestTranslation.textContent = result.translation || latestTranslation.textContent;
+        } catch (error) {
+          console.error(error);
+        }
+      });
+      await refreshStatus({ syncForm: true });
+    }
+
+    async function stopSession() {
+      await recorder.stop();
+      await api('/api/stop', { method: 'POST', body: '{}' });
+      await refreshStatus({ syncForm: true });
+    }
+
+    document.getElementById('save-button').addEventListener('click', saveSettings);
+    document.getElementById('start-button').addEventListener('click', startSession);
+    document.getElementById('stop-button').addEventListener('click', stopSession);
+    document.getElementById('projection-button').addEventListener('click', () => {
+      window.open('/projection', '_blank', 'noopener');
+    });
+    document.getElementById('demo-button').addEventListener('click', async () => {
+      const result = await api('/api/demo/phrase', {
+        method: 'POST',
+        body: JSON.stringify({ text: demoPhrase.value })
+      });
+      latestTranscript.textContent = result.transcript || latestTranscript.textContent;
+      latestTranslation.textContent = result.translation || latestTranslation.textContent;
+      demoPhrase.value = '';
+      await refreshStatus({ syncForm: true });
+    });
+
+    navigator.mediaDevices.getUserMedia({ audio: true })
+      .then((stream) => {
+        stream.getTracks().forEach((track) => track.stop());
+        return loadMicrophones();
+      })
+      .catch(() => loadMicrophones());
+
+    refreshStatus({ syncForm: true });
+    setInterval(() => {
+      refreshStatus().catch((error) => console.error(error));
+    }, 1500);
+  </script>
+</body>
+</html>

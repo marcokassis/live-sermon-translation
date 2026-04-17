@@ -1,0 +1,63 @@
+{
+  "http": {
+    "host": "127.0.0.1",
+    "port": 8090
+  },
+  "session": {
+    "source_language": "ar",
+    "target_language": "en",
+    "mode": "fast",
+    "microphone": "default",
+    "microphone_device_id": "",
+    "chunk_seconds": {
+      "fast": 3.0,
+      "standard": 5.0
+    }
+  },
+  "whisper": {
+    "binary_path": "third_party/whisper.cpp/build/bin/whisper-server",
+    "host": "127.0.0.1",
+    "port": 8178,
+    "threads": 4,
+    "prefer_gpu": true,
+    "flash_attn": true,
+    "models": {
+      "fast": "third_party/whisper.cpp/models/ggml-base.bin",
+      "standard": "third_party/whisper.cpp/models/ggml-small.bin"
+    },
+    "prompts": {
+      "ar": "هذه عظة كنسية مسيحية باللهجة المصرية. المصطلحات المحتملة: والدة الإله، ضابط الكل، القداس، الإنجيل، التناول، القديس، الثالوث، التجسد.",
+      "en": "This is a Christian church sermon. Likely terms include Theotokos, Pantocrator, liturgy, Gospel, communion, saint, Trinity, incarnation."
+    }
+  },
+  "translation": {
+    "backend": "argos",
+    "egyptian_arabic_normalization": {
+      "إحنا": "نحن",
+      "احنا": "نحن",
+      "إنت": "أنت",
+      "انت": "أنت",
+      "إنتوا": "أنتم",
+      "انتوا": "أنتم",
+      "عايز": "أريد",
+      "عاوزه": "أريد",
+      "عاوز": "أريد",
+      "عايزين": "نريد",
+      "عاوزين": "نريد",
+      "مش": "ليس",
+      "ليه": "لماذا",
+      "إزاي": "كيف",
+      "ازاي": "كيف",
+      "علشان": "لأن",
+      "عشان": "لأن",
+      "ده": "هذا",
+      "دي": "هذه",
+      "دول": "هؤلاء",
+      "لسه": "ما زال"
+    }
+  },
+  "glossary_paths": [
+    "config/glossary.ar-en.json",
+    "config/glossary.en-ar.json"
+  ]
+}

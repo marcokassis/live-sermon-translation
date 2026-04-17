@@ -1,0 +1,39 @@
+# Local runtime configuration
+config/app.config.json
+
+# Python environments and caches
+.venv/
+.venv311/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Native build outputs
+build/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+CTestTestfile.cmake
+Makefile
+cmake_install.cmake
+*.a
+*.dylib
+*.so
+*.dll
+*.exe
+
+# Downloaded / generated third-party dependency trees
+third_party/whisper.cpp/
+
+# Runtime logs and temporary files
+runtime/*.log
+*.tmp
+*.wav
+*.aiff
+
+# OS/editor noise
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
